@@ -8,16 +8,26 @@ import {
   EMPTY_AUTOPILOT_FILTERS,
   useAutopilotsViewStore,
 } from "@multica/core/autopilots/stores";
+import { configStore } from "@multica/core/config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import type { Autopilot } from "@multica/core/types";
 import { NavigationProvider } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AutopilotsPage } from "./autopilots-page";
 
-vi.mock("@multica/core/api", () => ({ api: { listAutopilots: vi.fn() } }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: {
+    listAutopilots: vi.fn(),
+    getAutopilotQuotaUsage: vi.fn(),
+    getWorkspaceSubscriptionSummary: vi.fn(),
+  },
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     autopilots: () => "/ws/autopilots",
+    settings: () => "/ws/settings",
     autopilotDetail: (id: string) => `/ws/autopilots/${id}`,
   }),
 }));
@@ -105,6 +115,8 @@ function mount(initialPath = "/ws/autopilots") {
 }
 
 beforeEach(() => {
+  configStore.getState().setFeatureFlags({});
+  vi.mocked(api.getAutopilotQuotaUsage).mockReset().mockRejectedValue(new Error("offline"));
   useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS });
   vi.mocked(api.listAutopilots).mockReset().mockResolvedValue({
     autopilots: [
@@ -118,6 +130,64 @@ beforeEach(() => {
 });
 
 describe("AutopilotsPage", () => {
+  describe("with this month's runs used up", () => {
+    const reset = "2126-10-01T12:00:00Z";
+
+    beforeEach(() => {
+      configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+      vi.mocked(api.getAutopilotQuotaUsage).mockResolvedValue({
+        action: "enforce",
+        used: 10,
+        reserved: 0,
+        total: 10,
+        limit: 10,
+        reached: true,
+        period_start: null,
+        period_end: reset,
+        reset_at: reset,
+        blocked_counts: null,
+      });
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "free", limits: { autopilotRuns: { mode: "limited", limit: 10 } } },
+        humanMembers: 1,
+        availableActions: { checkout: true, startTrial: false },
+        trial: null,
+      } as never);
+      vi.mocked(api.listAutopilots).mockResolvedValue({
+        autopilots: [
+          { ...autopilot("a1", "Daily sync", "active"), next_run_at: "2126-09-12T12:00:00Z" },
+          { ...autopilot("a2", "Quarterly", "active"), next_run_at: "2126-10-05T12:00:00Z" },
+        ],
+        total: 2,
+      });
+    });
+
+    it("says so above the list and leads to the upgrade", async () => {
+      const user = userEvent.setup();
+      mount();
+
+      expect(await screen.findByText(/All 10 autopilot runs for this month are used/)).toBeVisible();
+      expect(screen.getByText(/They resume on Oct 1/)).toBeVisible();
+      await user.click(await screen.findByRole("button", { name: "Upgrade to Pro" }));
+      expect(currentPath).toBe("/ws/settings?tab=billing&from=autopilot_limit&upgrade=pro");
+    });
+
+    it("does not promise a next run that will be skipped", async () => {
+      mount();
+
+      expect(await screen.findByText("After Oct 1")).toBeVisible();
+      expect(screen.queryByText(/Sep 12/)).toBeNull();
+      expect(screen.getByText(/Oct 5/)).toBeVisible();
+    });
+  });
+
+  it("shows no limit banner while runs are left or the usage cannot be read", async () => {
+    mount();
+    await screen.findByText("Daily sync");
+    await waitFor(() => expect(api.getAutopilotQuotaUsage).toHaveBeenCalled());
+    expect(screen.queryByText(/autopilot runs for this month/)).toBeNull();
+  });
+
   it("shows the workspace's issue wakeups on ?tab=wakeups instead of the list", async () => {
     mount("/ws/autopilots?tab=wakeups");
 
