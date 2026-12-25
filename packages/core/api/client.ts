@@ -3216,6 +3216,14 @@ export class ApiClient {
     });
   }
 
+  async setAgentMetadataKey(id: string, key: string, value: IssueMetadataValue): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/agents/${id}`, key, value);
+  }
+
+  async deleteAgentMetadataKey(id: string, key: string): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/agents/${id}`, key, null);
+  }
+
   async archiveAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}/archive`, { method: "POST" });
   }
@@ -6777,6 +6785,14 @@ export class ApiClient {
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "PUT /api/squads/:id",
     }) as Squad;
+  }
+
+  async setSquadMetadataKey(id: string, key: string, value: IssueMetadataValue): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/squads/${id}`, key, value);
+  }
+
+  async deleteSquadMetadataKey(id: string, key: string): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/squads/${id}`, key, null);
   }
 
   async deleteSquad(id: string): Promise<void> {
